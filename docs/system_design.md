@@ -161,8 +161,6 @@ flowchart TD
 ```
 
 
-   
-
 ## 5.2 Component Responsibilities
 
 ### 1. External Webhook Providers
@@ -283,3 +281,75 @@ If a worker or downstream service becomes unavailable, accepted events remain av
 Duplicate deliveries are handled using unique event identifiers and database transactions to prevent repeated business operations.
 
 This architecture provides scalability, reliable event storage, asynchronous processing and recovery from component failures.
+
+# 6. Database Design
+
+The system is designed to process different types of webhook events from multiple external providers.
+
+Since webhook events can represent different business operations, the database design separates common event-processing information from business-specific data.
+
+PostgreSQL is used to maintain event-processing records, business data and reliable downstream communication.
+
+## 6.1 Processed Events Table
+
+The `processed_events` table stores information about successfully processed webhook events.
+
+| Column Name | Data Type | Description |
+|---|---|---|
+| event_id | VARCHAR(255) | Unique identifier of the webhook event (Primary Key) |
+| provider_id | VARCHAR(100) | Identifier of the external event provider |
+| event_type | VARCHAR(100) | Type of webhook event |
+| payload_hash | VARCHAR(64) | Hash of the event payload |
+| processed_at | TIMESTAMP | Time when the event was processed |
+
+This table helps identify duplicate event deliveries and prevent repeated business operations.
+
+## 6.2 Business Data Storage
+
+Webhook events may represent different business operations, such as payments, orders, user registrations, shipments and inventory updates.
+
+Therefore, business data should be stored according to the requirements of the application.
+
+For example:
+
+- Payment events may update payment records.
+- Order events may update order records.
+- User events may update user records.
+- Shipment events may update shipment records.
+
+Each business domain can maintain its own database tables with appropriate fields, constraints and relationships.
+
+The event-processing system does not assume that every webhook represents a payment.
+
+## 6.3 Transactional Outbox Table
+
+The `outbox_events` table stores events that need to be delivered to downstream services.
+
+| Column Name | Data Type | Description |
+|---|---|---|
+| id | BIGSERIAL | Unique outbox record identifier (Primary Key) |
+| event_type | VARCHAR(100) | Type of event to be published |
+| aggregate_id | VARCHAR(255) | Related business entity identifier |
+| payload | JSONB | Event data to be delivered |
+| status | VARCHAR(30) | Delivery status |
+| created_at | TIMESTAMP | Time when the outbox record was created |
+
+The outbox pattern ensures that business data updates and downstream event creation happen within the same database transaction.
+
+## 6.4 Database Transaction and Consistency
+
+Event processing follows the following transaction:
+
+1. A consumer receives an event from Kafka.
+2. The consumer checks the `processed_events` table using the unique event ID.
+3. If the event is new, its event ID and payload hash are inserted.
+4. The appropriate business data is inserted or updated based on the event type.
+5. An outbox record is inserted if downstream communication is required.
+6. All database operations are committed together in a single transaction.
+7. After the database transaction succeeds, the Kafka consumer commits its offset.
+
+If the same event is received again with the same payload, it is treated as a duplicate and its business operation is not repeated.
+
+If the same event ID arrives with a different payload, it is flagged for investigation.
+
+This approach supports different webhook event types while maintaining reliable processing and data consistency.
