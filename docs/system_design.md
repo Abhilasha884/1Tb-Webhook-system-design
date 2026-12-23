@@ -129,29 +129,35 @@ The proposed architecture uses an asynchronous event-processing model with Apach
 
 The system separates webhook ingestion from event processing so that incoming events can be accepted quickly and processed independently by multiple workers.
 
-
-```mermaid id="a9t3md"
+```mermaid
 flowchart TD
-    A[External Providers] --> B[Load Balancer]
+    A[External Webhook Providers] --> B[Load Balancer]
     B --> C[API Gateway]
     C --> D[Webhook Ingestion Service]
+
     D --> E{Validate Request}
-    E -->|Valid| F[Kafka Producer]
-    E -->|Invalid| X[Reject Request]
+    E -->|Invalid| F[Reject Request]
+    E -->|Valid| G[Kafka Producer]
 
-    F --> G[(Kafka Main Topic)]
-    G --> H[Consumer Group]
+    G --> H[(Apache Kafka Cluster)]
 
-    H --> I[(PostgreSQL)]
-    H --> J{Processing Result}
+    H --> I[Consumer Group]
 
-    J -->|Success| K[Downstream Services]
-    J -->|Temporary Failure| L[Retry Topics]
-    L --> H
-    L -->|Retries Exhausted| M[(Dead Letter Queue)]
+    I --> J[(PostgreSQL Database)]
 
-    M --> N[Investigation and Reprocessing]
-    N --> G
+    I --> K[Retry Mechanism]
+    K -->|Retry| H
+    K -->|Retries Exhausted| L[(Dead Letter Queue)]
+
+    I --> M[Downstream Services]
+
+    N[Monitoring and Alerting] -.-> D
+    N -.-> H
+    N -.-> I
+    N -.-> J
+    N -.-> K
+    N -.-> L
+    N -.-> M
 ```
 
 
