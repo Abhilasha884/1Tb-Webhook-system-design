@@ -353,3 +353,185 @@ If the same event is received again with the same payload, it is treated as a du
 If the same event ID arrives with a different payload, it is flagged for investigation.
 
 This approach supports different webhook event types while maintaining reliable processing and data consistency.
+
+# 7. Event Processing Flow
+
+The system processes webhook events asynchronously using Kafka and a consumer group. This approach allows the system to handle high incoming traffic while ensuring that accepted events can be recovered if processing components fail.
+
+## 7.1 Webhook Event Reception
+
+1. An external provider sends a webhook request to the API Gateway.
+2. The API Gateway routes the request to an available webhook ingestion service instance.
+3. The ingestion service verifies the provider's signature and validates the request.
+4. The event identifier, event type and payload are extracted.
+5. The validated event is published to the Kafka main topic.
+
+## 7.2 Durable Event Acceptance
+
+1. Kafka receives the event from the producer.
+2. Kafka stores the event in the appropriate topic partition.
+3. The producer waits for the required broker acknowledgements.
+4. Once Kafka confirms successful durable acceptance, the ingestion service returns an HTTP success response to the provider.
+
+If Kafka is unavailable or cannot safely accept the event, the ingestion service must not return a success response. The provider can retry the request later.
+
+## 7.3 Asynchronous Event Processing
+
+1. The consumer group reads events from Kafka.
+2. Events are distributed across available consumers based on Kafka partition assignments.
+3. Each consumer processes the received event independently.
+4. The consumer identifies the event type and performs the appropriate business operation.
+5. Business data and event-processing information are updated in PostgreSQL.
+
+## 7.4 Duplicate Event Handling
+
+1. The consumer checks the event ID in the `processed_events` table.
+2. If the event ID does not exist, the event is treated as new.
+3. The event ID and payload hash are inserted into the database.
+4. The corresponding business operation is performed.
+5. If the event ID already exists with the same payload hash, the event is treated as a duplicate and the business operation is skipped.
+6. If the same event ID arrives with a different payload hash, the event is flagged for investigation.
+
+The duplicate check and business data update are performed within the same database transaction.
+
+
+## 7.5 Atomic Business Processing
+
+Update processed_events, business_data, and transactional_outbox in one PostgreSQL transaction
+
+## 7.6 Kafka Offset Management
+
+Kafka consumer offsets are committed only after the corresponding database transaction has successfully completed.
+
+If a consumer crashes before committing its offset, Kafka can deliver the event again.
+
+The unique event ID constraint in PostgreSQL prevents the repeated delivery from causing the same business operation to execute again.
+
+This provides at-least-once event delivery with effectively-once business processing.
+
+## 7.7 Event Retry and Dead Letter Queue
+
+If an event fails during processing due to a temporary error:
+
+1. The event is routed to a retry mechanism.
+2. The system waits before attempting processing again.
+3. The event is retried according to the configured retry policy.
+4. If all retry attempts fail, the event is moved to the Dead Letter Queue (DLQ).
+5. Failed events can be investigated and reprocessed after the underlying issue is resolved.
+
+## 7.8 Raw Event Archival and Replay
+
+Preserve accepted webhook payloads and support controlled replay
+
+## 8 Trade-offs, Limitations and Future Improvements
+
+The proposed architecture uses multiple technologies and design patterns to achieve scalability, reliability and data consistency.
+
+However, every architectural decision involves certain trade-offs and limitations.
+
+## 8.1 Architectural Trade-offs
+
+### 1. Apache Kafka vs Synchronous Processing
+
+**Decision:** Use Apache Kafka for asynchronous event processing.
+
+**Advantages:**
+- Separates event ingestion from business processing.
+- Handles high incoming traffic.
+- Buffers events during sudden traffic spikes.
+- Supports parallel processing through partitions and consumer groups.
+- Allows unprocessed events to be recovered.
+
+**Trade-offs:**
+- Introduces additional infrastructure and operational complexity.
+- Requires proper configuration of brokers, partitions and replication.
+- Event processing may be delayed when consumer lag increases.
+
+### 2. At-Least-Once Delivery vs Exactly-Once Processing
+
+**Decision:** Use at-least-once event delivery with idempotent processing.
+
+**Advantages:**
+- Events can be redelivered if a consumer crashes.
+- Reduces the risk of losing accepted events.
+- Database unique constraints help prevent duplicate business operations.
+
+**Trade-offs:**
+- Consumers may receive the same event multiple times.
+- Duplicate detection requires additional database operations.
+- External side effects require their own idempotency mechanisms.
+
+
+## 8.2 Future Improvements
+
+The architecture can be enhanced further as traffic and business requirements increase.
+
+1. **Multi-Region Deployment:** Deploy the system across multiple regions to improve disaster recovery and regional availability.
+
+2. **Advanced Auto-Scaling:** Automatically scale ingestion instances and consumers based on incoming traffic and Kafka consumer lag.
+
+3. **Object Storage Integration:** Store large raw webhook payloads in object storage for long-term archival and retrieval.
+
+4. **Database Scaling:** Introduce partitioning, read replicas or sharding when database workload requires it.
+
+5. **Improved Observability:** Introduce advanced dashboards, distributed tracing and automated anomaly detection.
+
+6. **Advanced Retry Management:** Use configurable retry policies and separate retry handling for different failure categories.
+
+These improvements can be introduced based on actual workload measurements and future business requirements.
+
+
+# 9. Scalability and Performance
+
+The system is designed to handle approximately 1 TB of incoming webhook data per day while maintaining efficient event ingestion and processing.
+
+Scalability is achieved through horizontal scaling, Kafka partitioning, asynchronous processing and efficient resource management.
+
+## 9.1 Horizontal Scaling
+
+Horizontal scaling allows the system to increase its processing capacity by adding more service instances.
+
+The following components support horizontal scaling:
+
+- **API Gateway:** Multiple instances distribute incoming requests and prevent a single gateway instance from becoming overloaded.
+- **Webhook Ingestion Service:** Multiple instances accept and validate webhook requests concurrently.
+- **Kafka Cluster:** Additional brokers provide more resources for storing and distributing event data.
+
+## 9.2 Kafka Partitioning
+
+Kafka topics are divided into multiple partitions to support parallel event processing.
+
+- Each partition stores an ordered sequence of events.
+- Multiple consumers in the same consumer group can process different partitions concurrently.
+- Each partition is assigned to at most one consumer in a consumer group at a time.
+- A suitable partition key, such as a business entity ID, can help maintain event ordering for related entities.
+
+The number of partitions should be selected based on expected throughput, ordering requirements and consumer capacity.
+
+## 9.3 Handling Traffic 
+
+Webhook traffic may increase suddenly due to business activity or external provider retries.
+
+Kafka acts as a buffer between webhook ingestion and event processing.
+
+For example:
+
+- Normal incoming traffic: 1,000 events per second.
+- Sudden incoming traffic: 10,000 events per second.
+- Available processing capacity: 2,000 events per second.
+
+In this situation, Kafka temporarily stores the additional events until consumers have enough capacity to process them.
+
+The system can scale consumer instances and other infrastructure components to reduce the backlog.
+
+## 9.4 Asynchronous Processing
+
+The system uses asynchronous processing to separate webhook ingestion from business operations.
+
+- The ingestion service publishes validated events to Kafka.
+- Consumers process events independently.
+
+This allows incoming events to be accepted quickly without waiting for all business operations and downstream communication to finish.
+
+
+
