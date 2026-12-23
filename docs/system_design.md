@@ -99,6 +99,7 @@ The following assumptions are used for the initial system design and capacity pl
 11. Multiple worker instances process events asynchronously.
 12. Database transactions and unique constraints enforce idempotent database operations.
 13. Accepted events must remain recoverable even if processing workers or downstream services become unavailable
+14. Events that cannot be processed after the configured retry attempts are moved to a kafka Dead Letter Queue.
 
 # 4. Capacity Estimation
 
@@ -128,34 +129,33 @@ The proposed architecture uses an asynchronous event-processing model with Apach
 
 The system separates webhook ingestion from event processing so that incoming events can be accepted quickly and processed independently by multiple workers.
 
-```mermaid
+
+```mermaid id="a9t3md"
 flowchart TD
-    A[External Webhook Providers] --> B[Load Balancer]
+    A[External Providers] --> B[Load Balancer]
     B --> C[API Gateway]
     C --> D[Webhook Ingestion Service]
-
     D --> E{Validate Request}
-    E -->|Invalid| F[Reject Request]
-    E -->|Valid| G[Kafka Producer]
+    E -->|Valid| F[Kafka Producer]
+    E -->|Invalid| X[Reject Request]
 
-    G --> H[(Apache Kafka Cluster)]
+    F --> G[(Kafka Main Topic)]
+    G --> H[Consumer Group]
 
-    H --> I[Consumer Group]
-    I --> J[Webhook Workers]
+    H --> I[(PostgreSQL)]
+    H --> J{Processing Result}
 
-    J --> K[(PostgreSQL Database)]
-
-    J --> L[Retry Mechanism]
-    L -->|Retry| H
+    J -->|Success| K[Downstream Services]
+    J -->|Temporary Failure| L[Retry Topics]
+    L --> H
     L -->|Retries Exhausted| M[(Dead Letter Queue)]
 
-    J --> N[Downstream Services]
-
-    O[Monitoring and Alerting] -.-> D
-    O -.-> H
-    O -.-> J
-    O -.-> K
+    M --> N[Investigation and Reprocessing]
+    N --> G
 ```
+
+
+   
 
 ## 5.2 Component Responsibilities
 
