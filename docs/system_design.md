@@ -132,7 +132,7 @@ The system separates webhook ingestion from event processing so that incoming ev
 ```mermaid
 flowchart TD
     A[External Webhook Providers] --> B[Load Balancer]
-    B --> C[API Gateway]
+    B --> C[API Gateway Cluster]
     C --> D[Webhook Ingestion Service]
 
     D --> E{Validate Request}
@@ -140,18 +140,18 @@ flowchart TD
     E -->|Valid| G[Kafka Producer]
 
     G --> H[(Apache Kafka Cluster)]
-
     H --> I[Consumer Group]
 
     I --> J[(PostgreSQL Database)]
-
     I --> K[Retry Mechanism]
     K -->|Retry| H
     K -->|Retries Exhausted| L[(Dead Letter Queue)]
 
     I --> M[Downstream Services]
 
-    N[Monitoring and Alerting] -.-> D
+    N[Monitoring and Alerting] -.-> B
+    N -.-> C
+    N -.-> D
     N -.-> H
     N -.-> I
     N -.-> J
