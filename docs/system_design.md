@@ -82,7 +82,7 @@ The system should satisfy the following quality requirements:
    - Protect sensitive information during transmission and storage.
    - Prevent unauthorized access to webhook endpoints and internal services.
 
-## 3.1 Assumptions
+## 3 Assumptions
 
 The following assumptions are used for the initial system design and capacity planning:
 
@@ -472,11 +472,9 @@ The architecture can be enhanced further as traffic and business requirements in
 
 3. **Object Storage Integration:** Store large raw webhook payloads in object storage for long-term archival and retrieval.
 
-4. **Database Scaling:** Introduce partitioning, read replicas or sharding when database workload requires it.
+4. **Improved Observability:** Introduce advanced dashboards, distributed tracing and automated anomaly detection.
 
-5. **Improved Observability:** Introduce advanced dashboards, distributed tracing and automated anomaly detection.
-
-6. **Advanced Retry Management:** Use configurable retry policies and separate retry handling for different failure categories.
+5. **Advanced Retry Management:** Use configurable retry policies and separate retry handling for different failure categories.
 
 These improvements can be introduced based on actual workload measurements and future business requirements.
 
@@ -533,5 +531,16 @@ The system uses asynchronous processing to separate webhook ingestion from busin
 
 This allows incoming events to be accepted quickly without waiting for all business operations and downstream communication to finish.
 
+# 10. Conclusion
 
+The proposed webhook processing architecture is designed to handle approximately 1 TB of incoming webhook data per day while maintaining scalability, reliability and data consistency.
 
+The system uses an API Gateway with load-balancing capabilities to distribute incoming requests across multiple ingestion service instances. Apache Kafka provides durable event storage and asynchronous processing, allowing the system to handle high traffic volumes and sudden traffic spikes.
+
+A Kafka consumer group processes events in parallel, while PostgreSQL maintains processed event information and business records. Unique event identifiers and database transactions help prevent duplicate business operations when webhook providers retry requests.
+
+The transactional outbox pattern ensures that notifications are safely stored and delivered to downstream services, even when those services become temporarily unavailable. Retry mechanisms and a Dead Letter Queue provide additional protection against processing failures.
+
+Furthermore, monitoring, centralized logging and distributed tracing help engineers identify failures, investigate issues and maintain system performance.
+
+Overall, this architecture provides a scalable and reliable foundation for processing high-volume webhook events while ensuring that accepted events can be recovered and business operations are not unnecessarily repeated.
