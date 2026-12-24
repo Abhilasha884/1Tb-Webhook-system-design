@@ -24,6 +24,4 @@ Documentation
 
 docs/system-design.md – Detailed system design and technical decisions.
 
-docs/architecture.md – Architecture overview and component interactions.
-
-chat-history/conversation.html – AI-assisted design discussion history.
+chat-history/AI_Chat_History.html – AI-assisted design discussion history.
