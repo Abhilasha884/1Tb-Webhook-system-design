@@ -100,6 +100,7 @@ The following assumptions are used for the initial system design and capacity pl
 12. Database transactions and unique constraints enforce idempotent database operations.
 13. Accepted events must remain recoverable even if processing workers or downstream services become unavailable
 14. Events that cannot be processed after the configured retry attempts are moved to a kafka Dead Letter Queue.
+15. Kafka retains events for 7 days. Events can be replayed within this retention period.
 
 # 4. Capacity Estimation
 
@@ -292,17 +293,23 @@ PostgreSQL is used to maintain event-processing records, business data and relia
 
 ## 6.1 Processed Events Table
 
-The `processed_events` table stores information about successfully processed webhook events.
-
 | Column Name | Data Type | Description |
 |---|---|---|
-| event_id | VARCHAR(255) | Unique identifier of the webhook event (Primary Key) |
-| provider_id | VARCHAR(100) | Identifier of the external event provider |
+| provider_id | VARCHAR(100) | Identifier of the external provider |
+| event_id | VARCHAR(255) | Provider-scoped unique event identifier |
 | event_type | VARCHAR(100) | Type of webhook event |
 | payload_hash | VARCHAR(64) | Hash of the event payload |
-| processed_at | TIMESTAMP | Time when the event was processed |
+| processed_at | TIMESTAMPTZ | Time when the event was processed |
 
-This table helps identify duplicate event deliveries and prevent repeated business operations.
+**Primary Key:** (`provider_id`, `event_id`)
+
+The combination of provider ID and event ID uniquely identifies
+an event across all external providers.
+
+If the same provider sends the same event ID with an identical
+payload, the event is treated as a duplicate.
+
+If the payload differs, the event is flagged for investigation.
 
 ## 6.2 Business Data Storage
 
@@ -397,7 +404,19 @@ The duplicate check and business data update are performed within the same datab
 
 ## 7.5 Atomic Business Processing
 
-Update processed_events, business_data, and transactional_outbox in one PostgreSQL transaction
+For each new event, the consumer performs the following
+operations within a single PostgreSQL transaction:
+
+1. Insert the provider ID, event ID and payload hash into the processed_events table.
+2. Apply the appropriate business data update.
+3. Insert an outbox record if downstream communication is required.
+4. Commit the transaction.
+
+The composite primary key on provider_id and event_id prevents concurrent consumers from processing the same event more than once.
+
+If any operation fails, the entire transaction is rolled back.
+
+The Kafka offset is committed only after successful database processing or safe handling of a duplicate.
 
 ## 7.6 Kafka Offset Management
 
@@ -419,9 +438,6 @@ If an event fails during processing due to a temporary error:
 4. If all retry attempts fail, the event is moved to the Dead Letter Queue (DLQ).
 5. Failed events can be investigated and reprocessed after the underlying issue is resolved.
 
-## 7.8 Raw Event Archival and Replay
-
-Preserve accepted webhook payloads and support controlled replay
 
 ## 8 Trade-offs, Limitations and Future Improvements
 
